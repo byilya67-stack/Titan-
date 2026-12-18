@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Монстр VR</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#05060a;font-family:system-ui,sans-serif}
+#ui{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#ddd;text-align:center;padding:20px;z-index:2;background:rgba(0,0,0,.55)}
+#ui h1{color:#e33;letter-spacing:6px;margin:0 0 10px}
+#ui p{max-width:460px;line-height:1.5;margin:4px 0;font-size:15px}
+button{margin-top:16px;padding:14px 30px;font-size:18px;border:0;border-radius:10px;background:#c0272d;color:#fff}
+#msg{margin-top:10px;color:#f90;font-size:14px}
+</style></head><body>
+<div id="ui"><h1>МОНСТР</h1>
+<p>Отталкивайся руками от пола, стен и мебели, как в Gorilla Tag. Убегай от монстра и прячься в зелёной безопасной комнате: туда он не войдёт.</p>
+<p>Только для VR-шлемов (Quest Browser и другие с WebXR).</p>
+<button id="vr">Войти в VR</button><div id="msg"></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const V3=THREE.Vector3,R=Math.random;
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.outputEncoding=THREE.sRGBEncoding;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15;
+renderer.xr.enabled=true;document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x05060a);scene.fog=new THREE.FogExp2(0x05060a,0.035);
+const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,0.05,60);
+const rig=new THREE.Group();rig.add(camera);scene.add(rig);camera.position.set(0,1.6,0);
+
+/* ---------- текстуры ---------- */
+function tex(w,draw,rx,ry){const c=document.createElement('canvas');c.width=c.height=w;draw(c.getContext('2d'),w);
+ const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(rx,ry);t.encoding=THREE.sRGBEncoding;t.anisotropy=8;return t}
+const woodT=tex(256,(g,w)=>{for(let i=0;i<8;i++){g.fillStyle=`hsl(25,${35+R()*10}%,${20+R()*8}%)`;g.fillRect(0,i*w/8,w,w/8-2);
+ for(let k=0;k<40;k++){g.fillStyle='rgba(0,0,0,.1)';g.fillRect(R()*w,i*w/8+R()*w/8,R()*60,1)}}},10,10);
+const wallT=tex(256,(g,w)=>{g.fillStyle='#4d4852';g.fillRect(0,0,w,w);
+ for(let i=0;i<3000;i++){g.fillStyle=`rgba(${R()<.5?0:255},${R()<.5?0:255},${R()<.5?0:255},.04)`;g.fillRect(R()*w,R()*w,3,3)}
+ g.fillStyle='#2b2730';g.fillRect(0,w*.78,w,w*.22)},1,1);
+const signT=tex(256,(g,w)=>{g.fillStyle='#021a0b';g.fillRect(0,0,w,w);g.fillStyle='#4dff8a';g.font='bold 40px sans-serif';
+ g.textAlign='center';g.fillText('БЕЗОПАСНО',w/2,w/2+14)},1,1);
+const M=(c,r=.8,m=0,x={})=>new THREE.MeshStandardMaterial(Object.assign({color:c,roughness:r,metalness:m},x));
+const wallM=M(0xffffff,.95,0,{map:wallT}),woodM=M(0x6b4a30,.6),fabM=M(0x3a2a4a,.95),darkM=M(0x2a2a30,.5,.4);
+
+/* ---------- карта ---------- */
+const solids=[];
+function box(cx,y0,cz,w,h,d,m,solid=true){const me=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);
+ me.position.set(cx,y0+h/2,cz);me.castShadow=me.receiveShadow=true;scene.add(me);
+ if(solid)solids.push({x0:cx-w/2,x1:cx+w/2,y0,y1:y0+h,z0:cz-d/2,z1:cz+d/2});return me}
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(20,20),M(0xffffff,.55,0,{map:woodT}));
+floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);
+const ceil=new THREE.Mesh(new THREE.PlaneGeometry(20,20),wallM);ceil.rotation.x=Math.PI/2;ceil.position.y=4;ceil.receiveShadow=true;scene.add(ceil);
+// внешние стены
+box(0,0,-10,20.6,4,.3,wallM);box(0,0,10,20.6,4,.3,wallM);box(-10,0,0,.3,4,20,wallM);box(10,0,0,.3,4,20,wallM);
+// безопасная комната (угол x>5, z<-4), вход 6.5..8.5
+box(5,0,-7,.3,4,6,wallM);box(5.75,0,-4,1.5,4,.3,wallM);box(9.25,0,-4,1.5,4,.3,wallM);box(7.5,3,-4,2,1,.3,wallM);
+const safeFloor=new THREE.Mesh(new THREE.PlaneGeometry(5,6),M(0x1f6b3a,.5,0,{emissive:0x0a3015}));
+safeFloor.rotation.x=-Math.PI/2;safeFloor.position.set(7.5,.01,-7);safeFloor.receiveShadow=true;scene.add(safeFloor);
+const door=new THREE.Mesh(new THREE.PlaneGeometry(2,2.9),new THREE.MeshBasicMaterial({color:0x44ff88,transparent:true,opacity:.12,side:THREE.DoubleSide,depthWrite:false}));
+door.position.set(7.5,1.45,-4);scene.add(door);
+const sign=new THREE.Mesh(new THREE.PlaneGeometry(1.8,.9),new THREE.MeshBasicMaterial({map:signT}));sign.position.set(7.5,3.5,-3.83);scene.add(sign);
+const monBlock=[{x0:6.5,x1:8.5,y0:0,y1:3,z0:-4.3,z1:-3.7}]; // невидимый барьер для монстра
+// мебель в безопасной комнате
+box(9.1,0,-9,1.6,.5,.9,M(0x2d5a3d));box(9.1,.5,-9.35,1.4,.12,.3,M(0xdddddd));box(6,0,-9.4,1,.9,.8,woodM);
+// интерьер холла
+box(-4,0,-3,2.4,.8,1.2,woodM);
+[[-5.5,-3],[-2.5,-3]].forEach(p=>box(p[0],0,p[1],.5,.5,.5,woodM));
+box(-7,0,6,3,.5,1.1,fabM);box(-7,.5,6.6,3,.7,.25,fabM);box(-9,0,6,.5,.8,1.1,fabM);
+box(-9.6,0,0,.5,2.4,4,woodM);
+for(let i=0;i<14;i++){box(-9.3,.3+Math.floor(i/7)*.9,-1.6+(i%7)*.5,.12,.5,.3,M(new THREE.Color().setHSL(R(),.5,.35)),false)}
+box(0,0,4,.6,4,.6,darkM);box(0,0,-2,.6,4,.6,darkM);box(-4,0,-8,.6,4,.6,darkM);
+box(8,0,6,1.2,1.2,1.2,M(0x7a5a2a));box(8.2,1.2,6.2,.9,.9,.9,M(0x8a6a35));box(6.6,0,7.6,1,1,1,M(0x7a5a2a));
+box(5.5,0,0.5,4,1.1,.8,darkM);
+const rug=new THREE.Mesh(new THREE.PlaneGeometry(6,4),M(0x6a1b22,1));rug.rotation.x=-Math.PI/2;rug.position.set(-3.5,.015,-3);rug.receiveShadow=true;scene.add(rug);
+// свет
+scene.add(new THREE.HemisphereLight(0x334466,0x150a08,.25));
+function lamp(x,y,z,col,I,sh){const l=new THREE.PointLight(col,I,24,1.5);l.position.set(x,y,z);
+ if(sh){l.castShadow=true;l.shadow.mapSize.set(1024,1024);l.shadow.bias=-.003;l.shadow.camera.near=.3}scene.add(l);
+ const b=new THREE.Mesh(new THREE.SphereGeometry(.12,12,8),new THREE.MeshBasicMaterial({color:col}));b.position.copy(l.position);scene.add(b);return l}
+const warm=lamp(-4,3.5,-1,0xffc68a,1.2,true);
+lamp(5,3.5,5.5,0x9bb8ff,.9,true);
+lamp(7.5,3.3,-7,0x55ff99,1.1,true);
+lamp(-6,3.5,7,0xff5533,.35,false);
+
+/* ---------- руки ---------- */
+const hands=[0,1].map(i=>{const c=renderer.xr.getController(i);rig.add(c);
+ const m=new THREE.Mesh(new THREE.SphereGeometry(.07,16,12),M(i?0xff6b4a:0x4aa0ff,.4));m.castShadow=true;c.add(m);
+ const h={c,prev:new V3(),on:false,init:false,gp:null,hap:0};c.addEventListener('connected',e=>{h.on=true;h.init=false;h.gp=e.data&&e.data.gamepad});c.addEventListener('disconnected',()=>h.on=false);return h});
+
+/* ---------- монстр ---------- */
+function makeMonster(){const g=new THREE.Group();
+ const skin=M(0x1c1216,.55,.1),flesh=M(0x5a1015,.4),eyeM=new THREE.MeshBasicMaterial({color:0xffe14d}),tooth=M(0xe8e0c8,.4);
+ const add=(geo,mat,x,y,z,p)=>{const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);m.castShadow=true;(p||g).add(m);return m};
+ add(new THREE.CylinderGeometry(.38,.28,.9,12),skin,0,1.3,0);
+ const head=new THREE.Group();head.position.set(0,1.95,.05);g.add(head);
+ add(new THREE.SphereGeometry(.26,16,12),skin,0,0,0,head).scale.set(1,1.1,1.15);
+ add(new THREE.SphereGeometry(.05,8,8),eyeM,-.1,.06,.22,head);add(new THREE.SphereGeometry(.05,8,8),eyeM,.1,.06,.22,head);
+ const jaw=new THREE.Group();jaw.position.set(0,-.1,.02);head.add(jaw);
+ add(new THREE.BoxGeometry(.3,.08,.34),flesh,0,-.05,.15,jaw);
+ for(let i=0;i<6;i++){const x=-.12+i*.048;
+  add(new THREE.ConeGeometry(.02,.09,5),tooth,x,.0,.28,jaw);
+  const t=add(new THREE.ConeGeometry(.02,.09,5),tooth,x,-.1,.26,head);t.rotation.x=Math.PI}
+ const arm=s=>{const p=new THREE.Group();p.position.set(s*.46,1.65,0);g.add(p);
+  add(new THREE.CylinderGeometry(.07,.05,1.1,8),skin,0,-.55,0,p);
+  for(let i=-1;i<=1;i++){const c=add(new THREE.ConeGeometry(.025,.25,5),tooth,i*.05,-1.2,.03,p);c.rotation.x=Math.PI}return p};
+ const leg=s=>{const p=new THREE.Group();p.position.set(s*.18,.85,0);g.add(p);add(new THREE.CylinderGeometry(.1,.07,.85,8),skin,0,-.42,0,p);return p};
+ return{g,head,jaw,armL:arm(-1),armR:arm(1),legL:leg(-1),legR:leg(1)}}
+const mon=makeMonster();scene.add(mon.g);
+const monSolids=solids.concat(monBlock);
+
+/* ---------- физика ---------- */
+function resolve(pos,r,list){for(const b of list){
+ const cx=Math.max(b.x0,Math.min(pos.x,b.x1)),cz=Math.max(b.z0,Math.min(pos.z,b.z1));
+ const dx=pos.x-cx,dz=pos.z-cz,d2=dx*dx+dz*dz;
+ if(d2<r*r){if(d2>1e-8){const d=Math.sqrt(d2);pos.x+=dx/d*(r-d);pos.z+=dz/d*(r-d)}
+  else{const a=pos.x-b.x0,b2=b.x1-pos.x,c=pos.z-b.z0,d=b.z1-pos.z,m=Math.min(a,b2,c,d);
+   if(m==a)pos.x=b.x0-r;else if(m==b2)pos.x=b.x1+r;else if(m==c)pos.z=b.z0-r;else pos.z=b.z1+r}}}}
+function groundY(){let g=0;const p=rig.position;for(const b of solids)
+ if(p.x>b.x0&&p.x<b.x1&&p.z>b.z0&&p.z<b.z1&&b.y1<=p.y-FO+.4&&b.y1>g)g=b.y1;return g+FO}
+function touching(w){if(w.y<.07)return true;
+ for(const b of solids)if(w.x>b.x0-.07&&w.x<b.x1+.07&&w.y>b.y0-.07&&w.y<b.y1+.07&&w.z>b.z0-.07&&w.z<b.z1+.07)return true;return false}
+
+/* ---------- состояние ---------- */
+const head=new V3(),vel=new V3(),velS=new V3(),tmp=new V3(),wp=new V3();
+let FO=0,state='play',kt=0,yawLeft=0,killDir=new V3(),headAt=new V3(),safe=true;
+let monTarget=new V3(-6,0,4),monWait=0,monStuck=0,walkT=0,monYaw=0;
+const ov=new THREE.Mesh(new THREE.PlaneGeometry(4,4),new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:0,depthTest:false,depthWrite:false}));
+ov.position.z=-.3;ov.renderOrder=999;ov.frustumCulled=false;camera.add(ov);
+function reset(){rig.position.set(7.5,FO,-8.5);rig.rotation.set(0,0,0);vel.set(0,0,0);velS.set(0,0,0);
+ mon.g.position.set(-8,0,6);monTarget.set(-6,0,4);
+ [mon.head,mon.jaw,mon.armL,mon.armR].forEach(o=>o.rotation.set(0,0,0));hands.forEach(h=>h.init=false)}
+reset();
+
+function buzz(h,str,ms){try{const a=h.gp&&h.gp.hapticActuators&&h.gp.hapticActuators[0];if(a&&a.pulse)a.pulse(str,ms)}catch(e){}}
+function updatePlayer(dt){
+ let touched=false;
+ for(const h of hands){h.hap-=dt;if(!h.on)continue;const lp=h.c.position;
+  if(!h.init){h.prev.copy(lp);h.init=true;continue}
+  tmp.copy(lp).sub(h.prev).applyQuaternion(rig.quaternion);h.prev.copy(lp);
+  h.c.getWorldPosition(wp);
+  if(touching(wp)){touched=true;rig.position.sub(tmp);if(h.hap<=0&&tmp.length()>.004){buzz(h,.35,25);h.hap=.06}
+   if(tmp.length()<.6)velS.lerp(tmp.clone().multiplyScalar(-1/dt),.5)}}
+ if(touched){vel.copy(velS)}else{vel.y-=9.8*dt;velS.multiplyScalar(.9)}
+ if(vel.length()>9)vel.setLength(9);
+ rig.position.addScaledVector(vel,dt);
+ const gy=groundY();
+ if(rig.position.y<gy){rig.position.y=gy;if(vel.y<0)vel.y=0;vel.x*=.88;vel.z*=.88}
+ // тело не проходит сквозь стены
+ camera.getWorldPosition(head);
+ const list=solids.filter(b=>b.y1>rig.position.y-FO+.35&&b.y0<rig.position.y-FO+1.7);
+ tmp.set(head.x,0,head.z);const ox=tmp.x,oz=tmp.z;resolve(tmp,.25,list);
+ rig.position.x+=tmp.x-ox;rig.position.z+=tmp.z-oz;
+ if(tmp.x!=ox)vel.x=0;if(tmp.z!=oz)vel.z=0}
+
+/* ---------- монстр ИИ ---------- */
+function updateMonster(dt){const p=mon.g.position;let sp=1.3;
+ if(!safe){monTarget.set(head.x,0,head.z);sp=2.6}
+ else{const d=Math.hypot(p.x-monTarget.x,p.z-monTarget.z);monStuck+=dt;
+  if(d<.8){monWait-=dt}
+  if((d<.8&&monWait<=0)||monStuck>9){monTarget=R()<.5?new V3(7.5,0,-2.3+R()-.5):new V3(-9+R()*18,0,-2+R()*11);monWait=2+R()*3;monStuck=0}}
+ tmp.set(monTarget.x-p.x,0,monTarget.z-p.z);const d=tmp.length();let moving=false;
+ if(d>.6){tmp.normalize();p.addScaledVector(tmp,sp*dt);moving=true;
+  let a=Math.atan2(tmp.x,tmp.z)-monYaw;a=Math.atan2(Math.sin(a),Math.cos(a));monYaw+=a*Math.min(1,dt*6);mon.g.rotation.y=monYaw}
+ tmp.set(p.x,0,p.z);resolve(tmp,.5,monSolids);p.x=tmp.x;p.z=tmp.z;
+ if(moving){walkT+=dt*sp*2.4;const s=Math.sin(walkT);mon.legL.rotation.x=s*.7;mon.legR.rotation.x=-s*.7;
+  mon.armL.rotation.x=-s*(sp>2?.9:.5)-(sp>2?.6:0);mon.armR.rotation.x=s*(sp>2?.9:.5)-(sp>2?.6:0);p.y=Math.abs(s)*.07;
+  mon.head.rotation.z=Math.sin(walkT*.5)*.1;mon.jaw.rotation.x=sp>2?.35+Math.sin(walkT*4)*.15:.05}
+ else{const t=performance.now()/1000;mon.armL.rotation.x=Math.sin(t)*.05;mon.armR.rotation.x=-Math.sin(t)*.05;mon.head.rotation.y=Math.sin(t*.7)*.5;mon.jaw.rotation.x=.05}
+ // убийство
+ if(!safe&&Math.hypot(p.x-head.x,p.z-head.z)<1.1)startKill()}
+
+/* ---------- анимация убийства ---------- */
+function startKill(){state='dead';kt=0;vel.set(0,0,0);velS.set(0,0,0);headAt.copy(head);
+ killDir.set(mon.g.position.x-head.x,0,mon.g.position.z-head.z).normalize();
+ const cd=new V3();camera.getWorldDirection(cd);
+ let a=Math.atan2(killDir.x,killDir.z)-Math.atan2(cd.x,cd.z);yawLeft=Math.atan2(Math.sin(a),Math.cos(a))}
+function updateKill(dt){kt+=dt;const m=mon.g,mat=ov.material;if(kt>.4&&kt<3)hands.forEach(h=>{h.hap-=dt;if(h.hap<=0){buzz(h,1,60);h.hap=.08}});
+ if(Math.abs(yawLeft)>1e-3){const st=yawLeft*Math.min(1,dt*6);yawLeft-=st;
+  tmp.copy(rig.position).sub(headAt);tmp.y=0;const y=rig.position.y;tmp.applyAxisAngle(new V3(0,1,0),st);
+  rig.position.set(headAt.x+tmp.x,y,headAt.z+tmp.z);rig.rotation.y+=st}
+ tmp.set(headAt.x+killDir.x*.75,headAt.y-1.85,headAt.z+killDir.z*.75);m.position.lerp(tmp,Math.min(1,dt*9));
+ m.rotation.y=Math.atan2(-killDir.x,-killDir.z);
+ const k=Math.min(1,kt/.4);
+ mon.armL.rotation.x=mon.armR.rotation.x=-2.3*k+(kt>.5?Math.sin(kt*25)*.5:0);
+ if(kt<.5){mon.jaw.rotation.x=.9*k;mon.head.rotation.set(0,0,0)}
+ else{mon.jaw.rotation.x=.5+.4*Math.sin(kt*20);mon.head.rotation.z=Math.sin(kt*30)*.35;mon.head.rotation.x=Math.sin(kt*23)*.3;
+  m.position.x+=(R()-.5)*.03;m.position.z+=(R()-.5)*.03;m.position.y+=Math.sin(kt*25)*.01}
+ if(kt<.5)mat.opacity=0;
+ else if(kt<2.8){mat.color.set(0x8a0008);mat.opacity=Math.min(.85,(kt-.5)*.5)*(.8+.2*Math.sin(kt*40))}
+ else if(kt<3.8){mat.color.lerpColors(new THREE.Color(0x8a0008),new THREE.Color(0),kt-2.8);mat.opacity=.85+.15*(kt-2.8)}
+ else{reset();state='respawn';kt=0;mat.color.set(0);mat.opacity=1}}
+
+/* ---------- цикл ---------- */
+let last=performance.now();
+renderer.setAnimationLoop(()=>{const now=performance.now();const dt=Math.min(.05,(now-last)/1000);last=now;if(dt<=0)return;
+ camera.getWorldPosition(head);safe=head.x>5.2&&head.z<-4.2;
+ if(!renderer.xr.isPresenting){renderer.render(scene,camera);return}
+ if(state==='play'){updatePlayer(dt);camera.getWorldPosition(head);safe=head.x>5.2&&head.z<-4.2;updateMonster(dt)}
+ else if(state==='dead')updateKill(dt);
+ else{kt+=dt;ov.material.opacity=Math.max(0,1-kt);if(kt>=1)state='play'}
+ // мерцание света рядом с монстром
+ const md=mon.g.position.distanceTo(head);warm.intensity=md<8?1.2*(.5+.5*R()):1.2;
+ renderer.render(scene,camera)});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+
+/* ---------- кнопка VR ---------- */
+const ui=document.getElementById('ui'),msg=document.getElementById('msg');
+const btn=document.getElementById('vr');
+(async()=>{let ok=false;try{ok=!!navigator.xr&&await navigator.xr.isSessionSupported('immersive-vr')}catch(e){}
+ if(!ok){btn.disabled=true;btn.style.opacity=.4;msg.textContent='VR не поддерживается. Открой страницу по HTTPS в браузере VR-шлема.'}})();
+btn.onclick=async()=>{
+ let sess=null,err='',lf=false;
+ for(const o of [{optionalFeatures:['local-floor']},{}]){
+  try{sess=await navigator.xr.requestSession('immersive-vr',o);lf=!!o.optionalFeatures&&(!sess.enabledFeatures||sess.enabledFeatures.includes('local-floor'));break}
+  catch(e){err=e.name+': '+e.message}}
+ if(!sess){msg.textContent='Ошибка VR: '+err+'. Открой игру по https:// ссылке, а не файлом.';return}
+ try{renderer.xr.setReferenceSpaceType(lf?'local-floor':'local');FO=lf?0:1.6;reset();state='play';
+  await renderer.xr.setSession(sess);ui.style.display='none';
+  sess.addEventListener('end',()=>{ui.style.display='flex';reset();state='play'})}
+ catch(e){msg.textContent='Ошибка VR: '+e.name+': '+e.message}};
+</script></body></html>
